@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>RAG Document Q&A</title>
+<style>
+  :root {
+    --ink: #14213d;
+    --ink-soft: #38415c;
+    --paper: #f7f5f0;
+    --paper-2: #ffffff;
+    --line: #e2ddd2;
+    --accent: #1f6feb;
+    --accent-soft: #e8f0fe;
+    --amber: #b8860b;
+    --ok: #1a7f52;
+    --err: #b3261e;
+    --mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: var(--sans);
+    background: var(--paper);
+    color: var(--ink);
+    line-height: 1.5;
+  }
+  header {
+    border-bottom: 1px solid var(--line);
+    background: var(--paper-2);
+    padding: 20px 28px;
+  }
+  header h1 { margin: 0; font-size: 20px; letter-spacing: -0.01em; }
+  header .tag {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--ink-soft);
+    margin-top: 4px;
+  }
+  .wrap {
+    max-width: 860px;
+    margin: 0 auto;
+    padding: 28px;
+    display: grid;
+    gap: 24px;
+  }
+  .card {
+    background: var(--paper-2);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 22px;
+  }
+  .card h2 {
+    margin: 0 0 4px;
+    font-size: 13px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--ink-soft);
+    font-family: var(--mono);
+  }
+  .step-num {
+    color: var(--accent);
+    font-weight: 700;
+    margin-right: 6px;
+  }
+  .drop {
+    margin-top: 14px;
+    border: 1.5px dashed var(--line);
+    border-radius: 8px;
+    padding: 26px;
+    text-align: center;
+    cursor: pointer;
+    transition: border-color .15s, background .15s;
+  }
+  .drop:hover, .drop.over { border-color: var(--accent); background: var(--accent-soft); }
+  .drop p { margin: 0; color: var(--ink-soft); font-size: 14px; }
+  .filelist { margin: 12px 0 0; font-family: var(--mono); font-size: 12.5px; color: var(--ink-soft); }
+  .filelist span { display: inline-block; background: var(--paper); border: 1px solid var(--line); border-radius: 4px; padding: 2px 8px; margin: 3px 4px 0 0; }
+  button {
+    font-family: var(--sans);
+    font-size: 14px;
+    font-weight: 600;
+    border: none;
+    border-radius: 7px;
+    padding: 10px 18px;
+    cursor: pointer;
+    transition: opacity .15s, transform .05s;
+  }
+  button:active { transform: translateY(1px); }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  .primary { background: var(--accent); color: #fff; margin-top: 14px; }
+  .status { font-family: var(--mono); font-size: 12.5px; margin-top: 12px; }
+  .status.ok { color: var(--ok); }
+  .status.err { color: var(--err); }
+  .ask-row { display: flex; gap: 10px; margin-top: 14px; }
+  .ask-row input {
+    flex: 1;
+    font-family: var(--sans);
+    font-size: 15px;
+    padding: 11px 14px;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    background: var(--paper);
+  }
+  .ask-row input:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+  .answer {
+    margin-top: 18px;
+    border-left: 3px solid var(--accent);
+    padding: 4px 0 4px 16px;
+  }
+  .answer .text { font-size: 15.5px; }
+  .answer .meta {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--amber);
+    margin-top: 8px;
+  }
+  .sources { margin-top: 14px; display: grid; gap: 8px; }
+  .src {
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    background: var(--paper);
+    overflow: hidden;
+  }
+  .src summary {
+    cursor: pointer;
+    padding: 9px 12px;
+    font-family: var(--mono);
+    font-size: 12.5px;
+    color: var(--ink-soft);
+    list-style: none;
+  }
+  .src summary::-webkit-details-marker { display: none; }
+  .src summary::before { content: "\25B8"; margin-right: 8px; color: var(--accent); }
+  .src[open] summary::before { content: "\25BE"; }
+  .src .snippet { padding: 0 12px 12px 32px; font-size: 13.5px; color: var(--ink-soft); }
+  .spinner {
+    display: inline-block; width: 14px; height: 14px;
+    border: 2px solid var(--line); border-top-color: var(--accent);
+    border-radius: 50%; animation: spin .7s linear infinite; vertical-align: -2px; margin-right: 8px;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .hint { font-size: 13px; color: var(--ink-soft); margin-top: 6px; }
+  input[type=file] { display: none; }
+  footer { text-align: center; font-family: var(--mono); font-size: 11.5px; color: var(--ink-soft); padding: 8px 0 32px; }
+</style>
+</head>
+<body>
+  <header>
+    <h1>RAG Document Q&amp;A</h1>
+    <div class="tag">load &rarr; chunk &rarr; embed &rarr; retrieve &rarr; generate</div>
+  </header>
+
+  <div class="wrap">
+    <div class="card">
+      <h2><span class="step-num">01</span>Upload documents</h2>
+      <label class="drop" id="drop">
+        <input type="file" id="fileInput" multiple accept=".pdf,.txt,.md" />
+        <p>Drop PDF, TXT, or MD files here, or click to choose</p>
+      </label>
+      <div class="filelist" id="filelist"></div>
+      <button class="primary" id="buildBtn" disabled>Build index</button>
+      <div class="status" id="buildStatus"></div>
+    </div>
+
+    <div class="card">
+      <h2><span class="step-num">02</span>Ask a question</h2>
+      <p class="hint">Answers are drawn only from your uploaded documents, with citations to the source.</p>
+      <div class="ask-row">
+        <input id="question" placeholder="e.g. What was the revenue in Q3?" disabled />
+        <button class="primary" id="askBtn" style="margin-top:0" disabled>Ask</button>
+      </div>
+      <div id="result"></div>
+    </div>
+  </div>
+
+  <footer>Python &middot; LangChain &middot; FAISS &middot; OpenAI &middot; FastAPI</footer>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  let chosenFiles = [];
+
+  // ---- file selection + drag/drop ----
+  const drop = $("drop"), fileInput = $("fileInput");
+  fileInput.addEventListener("change", () => setFiles([...fileInput.files]));
+  drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+  drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+  drop.addEventListener("drop", (e) => {
+    e.preventDefault(); drop.classList.remove("over");
+    setFiles([...e.dataTransfer.files]);
+  });
+
+  function setFiles(files) {
+    chosenFiles = files;
+    $("filelist").innerHTML = files.map(f => `<span>${f.name}</span>`).join("");
+    $("buildBtn").disabled = files.length === 0;
+  }
+
+  // ---- build index ----
+  $("buildBtn").addEventListener("click", async () => {
+    const btn = $("buildBtn"), status = $("buildStatus");
+    btn.disabled = true;
+    status.className = "status";
+    status.innerHTML = `<span class="spinner"></span>Chunking and embedding…`;
+    const fd = new FormData();
+    chosenFiles.forEach(f => fd.append("files", f));
+    try {
+      const res = await fetch("/api/upload", { method: "POST", body: fd });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Upload failed");
+      status.className = "status ok";
+      status.textContent = `Indexed ${data.chunks} chunks from ${data.files} file(s).`;
+      $("question").disabled = false;
+      $("askBtn").disabled = false;
+    } catch (err) {
+      status.className = "status err";
+      status.textContent = err.message;
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  // ---- ask ----
+  async function ask() {
+    const q = $("question").value.trim();
+    if (!q) return;
+    const result = $("result");
+    result.innerHTML = `<div class="answer"><span class="spinner"></span>Retrieving and generating…</div>`;
+    try {
+      const res = await fetch("/api/ask", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query: q }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Request failed");
+      const sources = data.sources.map(s => {
+        const page = s.page != null ? `, page ${s.page + 1}` : "";
+        return `<details class="src"><summary>${s.source}${page}</summary>
+                <div class="snippet">${escapeHtml(s.snippet)}…</div></details>`;
+      }).join("");
+      result.innerHTML = `
+        <div class="answer">
+          <div class="text">${escapeHtml(data.answer)}</div>
+          <div class="meta">answered in ${data.latency}s &middot; ${data.sources.length} sources retrieved</div>
+        </div>
+        <div class="sources">${sources}</div>`;
+    } catch (err) {
+      result.innerHTML = `<div class="answer" style="border-color:var(--err)">
+        <div class="text" style="color:var(--err)">${err.message}</div></div>`;
+    }
+  }
+  $("askBtn").addEventListener("click", ask);
+  $("question").addEventListener("keydown", (e) => { if (e.key === "Enter") ask(); });
+
+  function escapeHtml(s) {
+    return s.replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+  }
+
+  // ---- restore state if an index already exists ----
+  fetch("/api/status").then(r => r.json()).then(d => {
+    if (d.index_ready) {
+      $("question").disabled = false;
+      $("askBtn").disabled = false;
+      $("buildStatus").className = "status ok";
+      $("buildStatus").textContent = "An index is already loaded — you can ask questions now.";
+    }
+  });
+</script>
+</body>
+</html>

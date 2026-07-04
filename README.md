@@ -1,70 +1,127 @@
 # 📄 RAG-Based Document Q&A System
 
-Upload documents, ask questions in plain English, and get answers grounded in your documents — with citations to the exact source passage and measured response latency.
+A full-stack Retrieval-Augmented Generation (RAG) application. Upload documents, ask questions in plain English, and get answers grounded in your source material — each with citations to the exact document and page, plus measured response latency.
 
-**Stack:** Python · LangChain · FAISS · OpenAI API · Streamlit
+**Tech stack:** Python · LangChain · FAISS · OpenAI API · FastAPI · HTML/CSS/JS
+
+---
+
+## Demo
+
+![Application screenshot](docs/screenshot.png)
+
+*The web interface: upload documents, ask a question, and receive a cited answer with response latency and expandable source passages.*
+
+---
+
+## Why this matters
+
+Large language models hallucinate when asked about information they weren't trained on. RAG solves this by retrieving relevant passages from *your* documents first, then instructing the model to answer using only that retrieved context. Every answer is traceable back to its source — no unverifiable claims.
+
+---
 
 ## How it works
 
-**Ingestion (once per document):** files are loaded (PyPDF), split into ~800-character overlapping chunks, embedded with OpenAI `text-embedding-3-small`, and stored in a local FAISS vector index.
+**Ingestion pipeline (runs once per document set):** `Load → Chunk → Embed → Store`
 
-**Query (every question):** the question is embedded, FAISS retrieves the 4 most semantically similar chunks, and `gpt-4o-mini` answers using *only* that retrieved context. The app returns the answer, source citations (file + page), and end-to-end latency.
+1. **Load** — PDFs and text files are parsed into raw text (PyPDF).
+2. **Chunk** — text is split into ~800-character overlapping segments so passages stay coherent and searchable.
+3. **Embed** — each chunk is converted to a vector with OpenAI `text-embedding-3-small`.
+4. **Store** — vectors are indexed in a local FAISS store, each linked to its source file and page.
 
-## Run it locally (Windows)
+**Query pipeline (runs per question):** `Embed question → Retrieve top-k → Augment → Generate → Cite`
 
-**Step 1 — Install Python 3.11 or 3.12** from [python.org/downloads](https://www.python.org/downloads/). During install, check ✅ **"Add Python to PATH"**.
+1. The question is embedded into the same vector space.
+2. FAISS returns the 4 most semantically similar chunks (semantic search, not keyword matching).
+3. Those chunks are injected into the prompt as context.
+4. `gpt-4o-mini` answers using only that context, or states when the answer isn't present.
+5. The response includes source citations and end-to-end latency.
 
-**Step 2 — Get an OpenAI API key** at [platform.openai.com/api-keys](https://platform.openai.com/api-keys) (requires adding a small amount of credit, ~$5 is plenty).
+---
 
-**Step 3 — Open a terminal in the project folder** (in File Explorer, open the folder, type `cmd` in the address bar, press Enter).
+## Architecture
 
-**Step 4 — Create and activate a virtual environment:**
 ```
+Browser (frontend.html)
+      │  fetch() → REST calls
+      ▼
+FastAPI backend (server.py)
+      │  function calls
+      ▼
+RAG engine (rag_engine.py) ──► FAISS index + OpenAI API
+```
+
+The browser never contacts OpenAI directly — it calls the REST API, which runs the retrieval pipeline server-side.
+
+---
+
+## Three ways to run it
+
+| Interface | Command | Best for |
+|-----------|---------|----------|
+| Web app (REST API) | `python -m uvicorn server:app --reload` | The full experience |
+| Streamlit app | `streamlit run app.py` | Quick Python-native UI |
+| Terminal CLI | `python rag_engine.py file.pdf` | Fast testing |
+
+---
+
+## Setup
+
+> Requires **Python 3.12** (newer versions may lack prebuilt wheels for FAISS).
+
+```bash
+# 1. Create and activate a virtual environment
 python -m venv venv
-venv\Scripts\activate
-```
-You should see `(venv)` at the start of the prompt.
+source venv/Scripts/activate      # Windows Git Bash
+# venv\Scripts\activate           # Windows CMD
+# source venv/bin/activate        # macOS / Linux
 
-**Step 5 — Install dependencies:**
-```
+# 2. Install dependencies
 pip install -r requirements.txt
+
+# 3. Add your OpenAI key — create a file named .env containing:
+#    OPENAI_API_KEY=sk-your-key-here
+
+# 4. Run the web app
+python -m uvicorn server:app --reload
 ```
 
-**Step 6 — Add your API key:** copy `.env.example` to a new file named exactly `.env`, open it in Notepad, and paste your real key:
-```
-OPENAI_API_KEY=sk-...your key...
-```
+Then open **http://localhost:8000**, upload a document, and ask a question.
 
-**Step 7 — Launch the app:**
-```
-streamlit run app.py
-```
-Your browser opens at `http://localhost:8501`.
+Get an API key at [platform.openai.com/api-keys](https://platform.openai.com/api-keys) (a few dollars of credit is enough — this project costs cents to run).
 
-**Step 8 — Use it:** upload a PDF in the sidebar → click **Build index** → ask a question in the chat box. Each answer shows its latency and expandable source citations.
-
-### Mac/Linux differences
-Step 4 activation is `source venv/bin/activate`; everything else is identical.
-
-### CLI mode (no browser)
-```
-python rag_engine.py yourfile.pdf
-```
-Indexes the file and starts an interactive Q&A loop in the terminal.
+---
 
 ## Project structure
+
 ```
 rag-doc-qa/
-├── app.py            # Streamlit UI (upload, chat, citations)
-├── rag_engine.py     # Core pipeline: load → chunk → embed → store → retrieve → generate
+├── frontend.html     # Web UI — upload, chat, citations
+├── server.py         # FastAPI backend — REST API (/api/upload, /api/ask)
+├── app.py            # Alternative Streamlit UI
+├── rag_engine.py     # Core pipeline — load, chunk, embed, store, retrieve, generate
 ├── requirements.txt  # Pinned dependencies
-├── .env.example      # Template for your API key
-└── faiss_index/      # Created automatically after first Build index
+├── .env.example      # Template for the API key
+├── docs/
+│   └── screenshot.png
+└── README.md
 ```
 
-## Troubleshooting
+---
 
-- **`streamlit` is not recognized** → the venv isn't active; run `venv\Scripts\activate` first.
-- **AuthenticationError / 401** → the `.env` file is missing, misnamed (must be exactly `.env`, not `.env.txt`), or the key is wrong.
-- **RateLimitError / 429** → your OpenAI account has no credit; add billing at platform.openai.com.
-- **No text extracted from PDF** → the PDF is a scanned image; this app reads text-based PDFs only.
+## What I learned building this
+
+- How chunk size and overlap trade off against retrieval quality
+- Why embeddings enable *semantic* search where keyword matching fails
+- How to ground an LLM in retrieved context to prevent hallucination
+- Structuring a project as a REST API so any front end can consume it
+- Pinning a Python environment (3.12) when newer versions lacked prebuilt wheels
+
+---
+
+## Possible extensions
+
+- Swap OpenAI embeddings for a local model (sentence-transformers) to run fully offline
+- Add conversational memory for multi-turn follow-up questions
+- Support larger corpora with a hosted vector DB (Chroma, Pinecone)
+- Add a re-ranking step to improve retrieval precision
